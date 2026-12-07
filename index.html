@@ -1,0 +1,1075 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DepEd JHS Registrar & SF10 (Form 137) System</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- SheetJS for .xlsx / .xls parsing & sample template generation -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    @media print {
+      body * { visibility: hidden; }
+      #print-area, #print-area * { visibility: visible; }
+      #print-area {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        padding: 0;
+        margin: 0;
+      }
+      .no-print { display: none !important; }
+    }
+    .sf10-table th, .sf10-table td {
+      border: 1px solid #334155;
+      padding: 4px 6px;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Top Navigation Header -->
+  <header class="bg-blue-950 text-white shadow-md no-print">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="bg-amber-400 text-blue-950 p-2 rounded-lg font-extrabold text-sm tracking-tight">
+          SF10-JHS
+        </div>
+        <div>
+          <h1 class="text-lg font-bold leading-tight">DepEd Junior High School Registrar System</h1>
+          <p class="text-xs text-blue-200">Learner's Permanent Academic Record (Form 137) • Google Sheets Cloud Backend</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span id="connection-badge" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30 flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+          Local Demo Mode
+        </span>
+        <button onclick="openSettingsModal()" class="px-3 py-1.5 text-xs font-medium bg-blue-900 hover:bg-blue-800 border border-blue-700 rounded-lg flex items-center gap-1.5 transition">
+          <i data-lucide="settings" class="w-3.5 h-3.5"></i> Google Script API
+        </button>
+        <button onclick="syncFromGoogleSheets()" class="px-3 py-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-500 rounded-lg flex items-center gap-1.5 transition">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync Sheet
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="max-w-7xl w-full mx-auto px-4 py-6 flex-1 space-y-6 no-print">
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs font-semibold text-slate-500 uppercase">Total SF10 Records</div>
+        <div id="kpi-total" class="text-2xl font-bold text-blue-950 mt-1">0</div>
+      </div>
+      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs font-semibold text-slate-500 uppercase">Promoted</div>
+        <div id="kpi-promoted" class="text-2xl font-bold text-emerald-600 mt-1">0</div>
+      </div>
+      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs font-semibold text-slate-500 uppercase">Conditionally Promoted</div>
+        <div id="kpi-conditional" class="text-2xl font-bold text-amber-600 mt-1">0</div>
+      </div>
+      <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+        <div class="text-xs font-semibold text-slate-500 uppercase">Overall Mean GWA</div>
+        <div id="kpi-gwa" class="text-2xl font-bold text-indigo-600 mt-1">—</div>
+      </div>
+    </section>
+
+    <!-- Action Bar & Registrar Search Engine -->
+    <section class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div>
+          <h2 class="text-base font-bold text-slate-800">Registrar Master Search & Records</h2>
+          <p class="text-xs text-slate-500">Search by 12-digit LRN, Learner Name, Elementary School, School ID, Section, or Adviser</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="downloadSampleSF10()" class="px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg flex items-center gap-1.5 transition">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600"></i> Sample SF10 (.xlsx)
+          </button>
+          <button onclick="openUploadModal()" class="px-3 py-2 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg flex items-center gap-1.5 transition">
+            <i data-lucide="upload" class="w-4 h-4"></i> Import Existing SF10
+          </button>
+          <button onclick="openLearnerModal()" class="px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg flex items-center gap-1.5 shadow-sm transition">
+            <i data-lucide="user-plus" class="w-4 h-4"></i> Add New SF10 Record
+          </button>
+        </div>
+      </div>
+
+      <!-- Search & Filters -->
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+        <div class="md:col-span-5 relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-2.5"></i>
+          <input id="search-input" type="text" oninput="renderTable()" placeholder="Search LRN (e.g. 136542090112), Name, School, Adviser..." class="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none" />
+        </div>
+        <div class="md:col-span-2">
+          <select id="filter-grade" onchange="renderTable()" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="">All Grades (7–10)</option>
+            <option value="7">Grade 7</option>
+            <option value="8">Grade 8</option>
+            <option value="9">Grade 9</option>
+            <option value="10">Grade 10</option>
+          </select>
+        </div>
+        <div class="md:col-span-2">
+          <select id="filter-sy" onchange="renderTable()" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="">All School Years</option>
+          </select>
+        </div>
+        <div class="md:col-span-2">
+          <select id="filter-status" onchange="renderTable()" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="">All Statuses</option>
+            <option value="Promoted">Promoted</option>
+            <option value="Conditionally Promoted">Conditionally Promoted</option>
+            <option value="Retained">Retained</option>
+            <option value="Transferred In">Transferred In</option>
+          </select>
+        </div>
+        <div class="md:col-span-1">
+          <select id="filter-sex" onchange="renderTable()" class="w-full px-2 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+            <option value="">Sex</option>
+            <option value="M">M</option>
+            <option value="F">F</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Data Table -->
+      <div class="overflow-x-auto border border-slate-200 rounded-lg">
+        <table class="w-full text-left border-collapse">
+          <thead class="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600 uppercase">
+            <tr>
+              <th class="py-3 px-4">LRN</th>
+              <th class="py-3 px-4">Learner's Full Name</th>
+              <th class="py-3 px-4">Sex / Birthdate</th>
+              <th class="py-3 px-4">Grade & Section</th>
+              <th class="py-3 px-4">School Year</th>
+              <th class="py-3 px-4">Latest Gen. Ave</th>
+              <th class="py-3 px-4">Status</th>
+              <th class="py-3 px-4 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="learners-tbody" class="divide-y divide-slate-200 text-sm"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- ADD / EDIT SF10 MODAL -->
+  <div id="learner-modal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50 no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 bg-blue-950 text-white flex items-center justify-between">
+        <h3 id="modal-title" class="font-bold text-base">Add Learner SF10-JHS Record</h3>
+        <button onclick="closeLearnerModal()" class="text-blue-200 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+
+      <!-- Modal Tabs -->
+      <div class="flex border-b border-slate-200 bg-slate-50 px-6 gap-4 text-xs font-semibold">
+        <button type="button" onclick="switchFormTab('tab-info')" class="form-tab-btn py-3 border-b-2 border-blue-900 text-blue-900" data-tab="tab-info">1. Learner Info</button>
+        <button type="button" onclick="switchFormTab('tab-elig')" class="form-tab-btn py-3 border-b-2 border-transparent text-slate-500" data-tab="tab-elig">2. JHS Eligibility</button>
+        <button type="button" onclick="switchFormTab('tab-grades')" class="form-tab-btn py-3 border-b-2 border-transparent text-slate-500" data-tab="tab-grades">3. Scholastic Records (G7–10)</button>
+        <button type="button" onclick="switchFormTab('tab-cert')" class="form-tab-btn py-3 border-b-2 border-transparent text-slate-500" data-tab="tab-cert">4. Certification</button>
+      </div>
+
+      <form id="sf10-form" onsubmit="saveLearnerForm(event)" class="p-6 overflow-y-auto flex-1 space-y-5 text-sm">
+        <input type="hidden" id="f-id" />
+
+        <!-- TAB 1: LEARNER INFO -->
+        <div id="tab-info" class="form-tab-panel space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">12-Digit LRN *</label>
+              <input id="f-lrn" type="text" maxlength="12" required placeholder="136542090112" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Birthdate (YYYY-MM-DD) *</label>
+              <input id="f-birthdate" type="date" required class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Sex *</label>
+              <select id="f-sex" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                <option value="M">Male (M)</option>
+                <option value="F">Female (F)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Last Name *</label>
+              <input id="f-lastName" type="text" required class="w-full px-3 py-2 border border-slate-300 rounded-lg uppercase" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">First Name *</label>
+              <input id="f-firstName" type="text" required class="w-full px-3 py-2 border border-slate-300 rounded-lg uppercase" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Middle Name</label>
+              <input id="f-middleName" type="text" class="w-full px-3 py-2 border border-slate-300 rounded-lg uppercase" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Name Ext. (Jr./III)</label>
+              <input id="f-nameExt" type="text" class="w-full px-3 py-2 border border-slate-300 rounded-lg uppercase" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-4 pt-2 border-t border-slate-100">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Current Grade Level</label>
+              <select id="f-currentGrade" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                <option value="7">Grade 7</option>
+                <option value="8">Grade 8</option>
+                <option value="9">Grade 9</option>
+                <option value="10">Grade 10</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Current School Year</label>
+              <input id="f-currentSchoolYear" type="text" placeholder="2025-2026" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Section</label>
+              <input id="f-section" type="text" placeholder="Rizal" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Enrollment Status</label>
+              <select id="f-status" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                <option value="Promoted">Promoted</option>
+                <option value="Conditionally Promoted">Conditionally Promoted</option>
+                <option value="Retained">Retained</option>
+                <option value="Transferred In">Transferred In</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: ELIGIBILITY -->
+        <div id="tab-elig" class="form-tab-panel hidden space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Credential Presented</label>
+              <select id="f-credential" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
+                <option value="Elementary School Completer">Elementary School Completer</option>
+                <option value="PEPT Passer">PEPT Passer</option>
+                <option value="ALS A&E Passer">ALS A&E Passer</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Elementary General Average</label>
+              <input id="f-elemGenAve" type="number" step="0.01" placeholder="88.50" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Citation / Honors</label>
+              <input id="f-citation" type="text" placeholder="With Honors" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Name of Elementary School</label>
+              <input id="f-elemSchool" type="text" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Elementary School ID</label>
+              <input id="f-elemSchoolId" type="text" placeholder="136542" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">School Address</label>
+              <input id="f-elemAddress" type="text" placeholder="Quezon City, Metro Manila" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: SCHOLASTIC RECORDS -->
+        <div id="tab-grades" class="form-tab-panel hidden space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">School Name</label>
+              <input id="f-rec-school" type="text" value="Commonwealth High School" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">School ID</label>
+              <input id="f-rec-schoolId" type="text" value="305412" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Class Adviser</label>
+              <input id="f-rec-adviser" type="text" placeholder="MARIA CLARA D. SANTOS" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded" />
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-lg">
+            <table class="w-full text-xs">
+              <thead class="bg-slate-100 font-bold text-slate-700">
+                <tr>
+                  <th class="p-2 text-left">Learning Area</th>
+                  <th class="p-2 w-16 text-center">Q1</th>
+                  <th class="p-2 w-16 text-center">Q2</th>
+                  <th class="p-2 w-16 text-center">Q3</th>
+                  <th class="p-2 w-16 text-center">Q4</th>
+                  <th class="p-2 w-20 text-center">Final</th>
+                  <th class="p-2 w-24 text-center">Remarks</th>
+                </tr>
+              </thead>
+              <tbody id="grades-editor-tbody" class="divide-y divide-slate-200"></tbody>
+              <tfoot class="bg-blue-50 font-bold text-blue-950">
+                <tr>
+                  <td colspan="5" class="p-2 text-right">General Average:</td>
+                  <td id="computed-gen-ave" class="p-2 text-center">—</td>
+                  <td id="computed-gen-remarks" class="p-2 text-center">—</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 4: CERTIFICATION -->
+        <div id="tab-cert" class="form-tab-panel hidden space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">School Principal / School Head</label>
+              <input id="f-principal" type="text" value="DR. ROBERTO M. MENDOZA" class="w-full px-3 py-2 border border-slate-300 rounded-lg uppercase" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Date Issued / Certified</label>
+              <input id="f-dateIssued" type="date" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Registrar Remarks / Purpose</label>
+            <input id="f-certRemarks" type="text" value="Certified True Copy of Permanent Academic Record (SF10-JHS)" class="w-full px-3 py-2 border border-slate-300 rounded-lg" />
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-slate-200 flex justify-end gap-2">
+          <button type="button" onclick="closeLearnerModal()" class="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg">Cancel</button>
+          <button type="submit" class="px-5 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg shadow">Save to Registrar Database</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- IMPORT EXISTING SF10 EXCEL MODAL -->
+  <div id="upload-modal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50 no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-xl w-full p-6 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <h3 class="font-bold text-base text-slate-800">Upload Existing DepEd SF10 Workbook (.xlsx / .csv)</h3>
+        <button onclick="closeUploadModal()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <p class="text-xs text-slate-600">Select an existing <code>Junior High-School-Form-10.xlsx</code> file. The parser extracts Learner Info (LRN, Name, Birthdate, Sex) and Subject Grades automatically.</p>
+      <input id="sf10-file-input" type="file" accept=".xlsx,.xls,.csv" onchange="handleSF10FileUpload(event)" class="block w-full text-xs text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-900 hover:file:bg-blue-100 border border-dashed border-slate-300 rounded-xl p-4" />
+      <div id="upload-preview" class="hidden bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs space-y-2"></div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeUploadModal()" class="px-4 py-2 text-xs font-semibold bg-slate-100 rounded-lg">Close</button>
+        <button id="confirm-import-btn" onclick="confirmImportParsedLearner()" class="hidden px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg">Import & Sync to Sheet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GOOGLE APPS SCRIPT SETTINGS MODAL -->
+  <div id="settings-modal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50 no-print">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <h3 class="font-bold text-base text-slate-800">Connect Google Apps Script Backend</h3>
+        <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="space-y-2 text-xs text-slate-600">
+        <p>Paste your deployed Google Apps Script <strong>Web App URL</strong> below (ends in <code>/exec</code>). It will be saved in your browser's local storage.</p>
+        <input id="gas-url-input" type="url" placeholder="https://script.google.com/macros/s/AKfycb.../exec" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs" />
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeSettingsModal()" class="px-4 py-2 text-xs font-semibold bg-slate-100 rounded-lg">Cancel</button>
+        <button onclick="saveGasUrl()" class="px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg">Save & Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PRINTABLE OFFICIAL SF10-JHS DOCUMENT VIEWER -->
+  <div id="print-modal" class="fixed inset-0 bg-slate-900/70 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl shadow-2xl max-w-4xl w-full max-h-[94vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3 bg-slate-800 text-white flex items-center justify-between no-print">
+        <span class="text-xs font-bold uppercase tracking-wider">Official DepEd SF10-JHS Permanent Record Preview</span>
+        <div class="flex items-center gap-2">
+          <button onclick="window.print()" class="px-3 py-1.5 bg-amber-400 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-1.5">
+            <i data-lucide="printer" class="w-3.5 h-3.5"></i> Print SF10
+          </button>
+          <button onclick="closePrintModal()" class="text-slate-300 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </div>
+      </div>
+      <div id="print-area" class="p-8 overflow-y-auto bg-white text-slate-900 text-xs space-y-4"></div>
+    </div>
+  </div>
+
+  <script>
+    const CORE_SUBJECTS = [
+      'Filipino',
+      'English',
+      'Mathematics',
+      'Science',
+      'Araling Panlipunan (AP)',
+      'Edukasyon sa Pagpapakatao (EsP)',
+      'Technology and Livelihood Education (TLE)',
+      'MAPEH (Music, Arts, PE, Health)'
+    ];
+
+    // Optional: Hardcode your deployed Web App URL here before pushing to GitHub so all registrar workstations auto-connect
+    const DEFAULT_GAS_WEB_APP_URL = '';
+
+    let GAS_URL = localStorage.getItem('sf10_gas_url') || DEFAULT_GAS_WEB_APP_URL;
+    let learners = [];
+    let pendingImportedLearner = null;
+
+    const SEED_LEARNERS = [
+      {
+        id: 'SF10-1001',
+        lrn: '136542090112',
+        lastName: 'DELA CRUZ',
+        firstName: 'JUAN MIGUEL',
+        middleName: 'REYES',
+        nameExt: '',
+        birthdate: '2011-05-14',
+        sex: 'M',
+        currentGrade: 9,
+        currentSchoolYear: '2025-2026',
+        section: 'Rizal',
+        status: 'Promoted',
+        eligibility: {
+          credential: 'Elementary School Completer',
+          elemGenAve: 91.4,
+          citation: 'With Honors',
+          elemSchool: 'Diliman Elementary School',
+          elemSchoolId: '136542',
+          elemAddress: 'Quezon City'
+        },
+        records: [
+          {
+            gradeLevel: 9,
+            schoolYear: '2025-2026',
+            school: 'Commonwealth High School',
+            schoolId: '305412',
+            section: 'Rizal',
+            adviser: 'MARIA CLARA D. SANTOS',
+            genAve: 91,
+            subjects: [
+              { name: 'Filipino', q1: 90, q2: 91, q3: 92, q4: 92, final: 91, remarks: 'Passed' },
+              { name: 'English', q1: 91, q2: 92, q3: 93, q4: 93, final: 92, remarks: 'Passed' },
+              { name: 'Mathematics', q1: 89, q2: 90, q3: 91, q4: 92, final: 91, remarks: 'Passed' },
+              { name: 'Science', q1: 90, q2: 91, q3: 91, q4: 92, final: 91, remarks: 'Passed' },
+              { name: 'Araling Panlipunan (AP)', q1: 91, q2: 91, q3: 92, q4: 93, final: 92, remarks: 'Passed' },
+              { name: 'Edukasyon sa Pagpapakatao (EsP)', q1: 92, q2: 93, q3: 93, q4: 94, final: 93, remarks: 'Passed' },
+              { name: 'Technology and Livelihood Education (TLE)', q1: 89, q2: 90, q3: 90, q4: 91, final: 90, remarks: 'Passed' },
+              { name: 'MAPEH (Music, Arts, PE, Health)', q1: 90, q2: 90, q3: 91, q4: 92, final: 91, remarks: 'Passed' }
+            ]
+          }
+        ],
+        certification: {
+          principal: 'DR. ROBERTO M. MENDOZA',
+          dateIssued: '2026-04-15',
+          remarks: 'Eligible for admission to Grade 10'
+        }
+      }
+    ];
+
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      updateConnectionBadge();
+      if (GAS_URL) {
+        syncFromGoogleSheets();
+      } else {
+        const cached = localStorage.getItem('sf10_local_records');
+        learners = cached ? JSON.parse(cached) : SEED_LEARNERS;
+        refreshUI();
+      }
+    });
+
+    function updateConnectionBadge() {
+      const badge = document.getElementById('connection-badge');
+      if (GAS_URL) {
+        badge.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 flex items-center gap-1.5';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400"></span> Google Sheets Connected';
+      } else {
+        badge.className = 'text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30 flex items-center gap-1.5';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400"></span> Local Browser Mode';
+      }
+    }
+
+    async function syncFromGoogleSheets() {
+      if (!GAS_URL) {
+        openSettingsModal();
+        return;
+      }
+      try {
+        const res = await fetch(`${GAS_URL}?action=GET_ALL`);
+        const json = await res.json();
+        if (json.status === 'success') {
+          learners = json.learners;
+          localStorage.setItem('sf10_local_records', JSON.stringify(learners));
+          refreshUI();
+        } else {
+          alert('Google Sheets Sync Error: ' + json.message);
+        }
+      } catch (err) {
+        alert('Failed to connect to Google Apps Script Web App. Check deployment permissions ("Anyone").\n' + err);
+      }
+    }
+
+    async function pushUpsertToGoogleSheets(learner) {
+      localStorage.setItem('sf10_local_records', JSON.stringify(learners));
+      if (!GAS_URL) return;
+      try {
+        await fetch(GAS_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'UPSERT', learner })
+        });
+      } catch (err) {
+        console.error('Background sync failed:', err);
+      }
+    }
+
+    async function deleteLearner(id) {
+      if (!confirm('Delete this SF10 record permanently?')) return;
+      learners = learners.filter(l => l.id !== id);
+      localStorage.setItem('sf10_local_records', JSON.stringify(learners));
+      refreshUI();
+      if (GAS_URL) {
+        await fetch(GAS_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'DELETE', id })
+        });
+      }
+    }
+
+    function refreshUI() {
+      populateSchoolYearFilter();
+      updateKPIs();
+      renderTable();
+    }
+
+    function populateSchoolYearFilter() {
+      const sySelect = document.getElementById('filter-sy');
+      const current = sySelect.value;
+      const years = [...new Set(learners.map(l => l.currentSchoolYear).filter(Boolean))].sort().reverse();
+      sySelect.innerHTML = '<option value="">All School Years</option>' +
+        years.map(y => `<option value="${y}" ${y === current ? 'selected' : ''}>SY ${y}</option>`).join('');
+    }
+
+    function updateKPIs() {
+      document.getElementById('kpi-total').textContent = learners.length;
+      document.getElementById('kpi-promoted').textContent = learners.filter(l => l.status === 'Promoted').length;
+      document.getElementById('kpi-conditional').textContent = learners.filter(l => l.status === 'Conditionally Promoted').length;
+
+      const gwas = learners
+        .map(l => (l.records && l.records[0] ? Number(l.records[0].genAve) : null))
+        .filter(v => v && !isNaN(v));
+      const mean = gwas.length ? (gwas.reduce((a, b) => a + b, 0) / gwas.length).toFixed(2) : '—';
+      document.getElementById('kpi-gwa').textContent = mean;
+    }
+
+    function renderTable() {
+      const q = document.getElementById('search-input').value.trim().toLowerCase();
+      const grade = document.getElementById('filter-grade').value;
+      const sy = document.getElementById('filter-sy').value;
+      const status = document.getElementById('filter-status').value;
+      const sex = document.getElementById('filter-sex').value;
+
+      const filtered = learners.filter(l => {
+        if (grade && String(l.currentGrade) !== grade) return false;
+        if (sy && l.currentSchoolYear !== sy) return false;
+        if (status && l.status !== status) return false;
+        if (sex && l.sex !== sex) return false;
+        if (!q) return true;
+
+        const haystack = [
+          l.lrn,
+          l.lastName,
+          l.firstName,
+          l.middleName,
+          l.section,
+          l.eligibility?.elemSchool,
+          l.eligibility?.elemSchoolId,
+          ...(l.records || []).map(r => `${r.school} ${r.schoolId} ${r.adviser}`)
+        ].join(' ').toLowerCase();
+
+        return haystack.includes(q);
+      });
+
+      const tbody = document.getElementById('learners-tbody');
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-400 text-xs">No matching SF10 records found.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(l => {
+        const latestRec = (l.records && l.records[0]) || {};
+        const badgeColor = l.status === 'Promoted'
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : l.status === 'Conditionally Promoted'
+            ? 'bg-amber-50 text-amber-700 border-amber-200'
+            : 'bg-slate-100 text-slate-700 border-slate-200';
+
+        return `
+          <tr class="hover:bg-slate-50 transition">
+            <td class="py-3 px-4 font-mono text-xs font-semibold text-blue-900">${l.lrn}</td>
+            <td class="py-3 px-4 font-semibold text-slate-800">
+              <button onclick="openPrintModal('${l.id}')" class="hover:underline text-left">
+                ${l.lastName}, ${l.firstName} ${l.middleName || ''} ${l.nameExt || ''}
+              </button>
+            </td>
+            <td class="py-3 px-4 text-xs text-slate-600">${l.sex} • ${l.birthdate || '—'}</td>
+            <td class="py-3 px-4 text-xs font-medium">Grade ${l.currentGrade} - ${l.section || '—'}</td>
+            <td class="py-3 px-4 text-xs text-slate-600">${l.currentSchoolYear || '—'}</td>
+            <td class="py-3 px-4 font-bold text-slate-800">${latestRec.genAve || '—'}</td>
+            <td class="py-3 px-4">
+              <span class="px-2 py-0.5 text-[11px] font-semibold rounded-full border ${badgeColor}">${l.status}</span>
+            </td>
+            <td class="py-3 px-4 text-right space-x-1">
+              <button onclick="openPrintModal('${l.id}')" title="Print Official SF10" class="p-1.5 text-slate-600 hover:text-blue-900 hover:bg-blue-50 rounded">
+                <i data-lucide="printer" class="w-4 h-4 inline"></i>
+              </button>
+              <button onclick="openLearnerModal('${l.id}')" title="Edit SF10" class="p-1.5 text-slate-600 hover:text-amber-700 hover:bg-amber-50 rounded">
+                <i data-lucide="edit-3" class="w-4 h-4 inline"></i>
+              </button>
+              <button onclick="deleteLearner('${l.id}')" title="Delete" class="p-1.5 text-slate-600 hover:text-red-700 hover:bg-red-50 rounded">
+                <i data-lucide="trash-2" class="w-4 h-4 inline"></i>
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    /* MODAL & FORM HANDLERS */
+    function switchFormTab(tabId) {
+      document.querySelectorAll('.form-tab-panel').forEach(p => p.classList.add('hidden'));
+      document.getElementById(tabId).classList.remove('hidden');
+      document.querySelectorAll('.form-tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === tabId;
+        btn.className = `form-tab-btn py-3 border-b-2 ${active ? 'border-blue-900 text-blue-900' : 'border-transparent text-slate-500'}`;
+      });
+    }
+
+    function buildGradesEditor(existingSubjects = []) {
+      const tbody = document.getElementById('grades-editor-tbody');
+      tbody.innerHTML = CORE_SUBJECTS.map((subj, idx) => {
+        const found = existingSubjects.find(s => s.name === subj) || {};
+        return `
+          <tr>
+            <td class="p-2 font-medium text-slate-700">${subj}</td>
+            <td class="p-1.5"><input type="number" min="60" max="100" value="${found.q1 || ''}" oninput="recalcGrades()" data-row="${idx}" data-q="1" class="g-in w-full text-center border rounded py-1" /></td>
+            <td class="p-1.5"><input type="number" min="60" max="100" value="${found.q2 || ''}" oninput="recalcGrades()" data-row="${idx}" data-q="2" class="g-in w-full text-center border rounded py-1" /></td>
+            <td class="p-1.5"><input type="number" min="60" max="100" value="${found.q3 || ''}" oninput="recalcGrades()" data-row="${idx}" data-q="3" class="g-in w-full text-center border rounded py-1" /></td>
+            <td class="p-1.5"><input type="number" min="60" max="100" value="${found.q4 || ''}" oninput="recalcGrades()" data-row="${idx}" data-q="4" class="g-in w-full text-center border rounded py-1" /></td>
+            <td id="row-final-${idx}" class="p-2 text-center font-bold text-slate-800">${found.final || '—'}</td>
+            <td id="row-rem-${idx}" class="p-2 text-center text-[11px] font-semibold">${found.remarks || '—'}</td>
+          </tr>
+        `;
+      }).join('');
+      recalcGrades();
+    }
+
+    function recalcGrades() {
+      let finals = [];
+      CORE_SUBJECTS.forEach((_, idx) => {
+        const vals = [1, 2, 3, 4]
+          .map(q => Number(document.querySelector(`.g-in[data-row="${idx}"][data-q="${q}"]`).value))
+          .filter(v => v > 0);
+        const fCell = document.getElementById(`row-final-${idx}`);
+        const rCell = document.getElementById(`row-rem-${idx}`);
+        if (vals.length === 4) {
+          const avg = Math.round(vals.reduce((a, b) => a + b, 0) / 4);
+          finals.push(avg);
+          fCell.textContent = avg;
+          rCell.textContent = avg >= 75 ? 'Passed' : 'Failed';
+          rCell.className = `p-2 text-center text-[11px] font-semibold ${avg >= 75 ? 'text-emerald-600' : 'text-red-600'}`;
+        } else {
+          fCell.textContent = '—';
+          rCell.textContent = '—';
+        }
+      });
+
+      const genCell = document.getElementById('computed-gen-ave');
+      const genRem = document.getElementById('computed-gen-remarks');
+      if (finals.length) {
+        const gen = Math.round(finals.reduce((a, b) => a + b, 0) / finals.length);
+        genCell.textContent = gen;
+        genRem.textContent = gen >= 75 ? 'PROMOTED' : 'RETAINED';
+      } else {
+        genCell.textContent = '—';
+        genRem.textContent = '—';
+      }
+    }
+
+    function openLearnerModal(id = null) {
+      switchFormTab('tab-info');
+      const modal = document.getElementById('learner-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      if (id) {
+        const l = learners.find(x => x.id === id);
+        document.getElementById('modal-title').textContent = `Edit SF10-JHS: ${l.lastName}, ${l.firstName}`;
+        document.getElementById('f-id').value = l.id;
+        document.getElementById('f-lrn').value = l.lrn;
+        document.getElementById('f-birthdate').value = l.birthdate || '';
+        document.getElementById('f-sex').value = l.sex || 'M';
+        document.getElementById('f-lastName').value = l.lastName;
+        document.getElementById('f-firstName').value = l.firstName;
+        document.getElementById('f-middleName').value = l.middleName || '';
+        document.getElementById('f-nameExt').value = l.nameExt || '';
+        document.getElementById('f-currentGrade').value = l.currentGrade || 7;
+        document.getElementById('f-currentSchoolYear').value = l.currentSchoolYear || '2025-2026';
+        document.getElementById('f-section').value = l.section || '';
+        document.getElementById('f-status').value = l.status || 'Promoted';
+
+        document.getElementById('f-credential').value = l.eligibility?.credential || 'Elementary School Completer';
+        document.getElementById('f-elemGenAve').value = l.eligibility?.elemGenAve || '';
+        document.getElementById('f-citation').value = l.eligibility?.citation || '';
+        document.getElementById('f-elemSchool').value = l.eligibility?.elemSchool || '';
+        document.getElementById('f-elemSchoolId').value = l.eligibility?.elemSchoolId || '';
+        document.getElementById('f-elemAddress').value = l.eligibility?.elemAddress || '';
+
+        const rec = (l.records && l.records[0]) || {};
+        document.getElementById('f-rec-school').value = rec.school || 'Commonwealth High School';
+        document.getElementById('f-rec-schoolId').value = rec.schoolId || '305412';
+        document.getElementById('f-rec-adviser').value = rec.adviser || '';
+        buildGradesEditor(rec.subjects || []);
+
+        document.getElementById('f-principal').value = l.certification?.principal || 'DR. ROBERTO M. MENDOZA';
+        document.getElementById('f-dateIssued').value = l.certification?.dateIssued || '';
+        document.getElementById('f-certRemarks').value = l.certification?.remarks || '';
+      } else {
+        document.getElementById('modal-title').textContent = 'Add New Learner SF10-JHS Record';
+        document.getElementById('sf10-form').reset();
+        document.getElementById('f-id').value = '';
+        document.getElementById('f-currentSchoolYear').value = '2025-2026';
+        buildGradesEditor([]);
+      }
+    }
+
+    function closeLearnerModal() {
+      const modal = document.getElementById('learner-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    async function saveLearnerForm(e) {
+      e.preventDefault();
+      const subjects = CORE_SUBJECTS.map((name, idx) => {
+        const q1 = Number(document.querySelector(`.g-in[data-row="${idx}"][data-q="1"]`).value) || 0;
+        const q2 = Number(document.querySelector(`.g-in[data-row="${idx}"][data-q="2"]`).value) || 0;
+        const q3 = Number(document.querySelector(`.g-in[data-row="${idx}"][data-q="3"]`).value) || 0;
+        const q4 = Number(document.querySelector(`.g-in[data-row="${idx}"][data-q="4"]`).value) || 0;
+        const final = (q1 && q2 && q3 && q4) ? Math.round((q1 + q2 + q3 + q4) / 4) : 0;
+        return { name, q1, q2, q3, q4, final, remarks: final >= 75 ? 'Passed' : (final ? 'Failed' : '') };
+      });
+
+      const validFinals = subjects.map(s => s.final).filter(v => v > 0);
+      const genAve = validFinals.length ? Math.round(validFinals.reduce((a, b) => a + b, 0) / validFinals.length) : '';
+
+      const id = document.getElementById('f-id').value || ('SF10-' + Date.now());
+      const learnerObj = {
+        id,
+        lrn: document.getElementById('f-lrn').value.trim(),
+        lastName: document.getElementById('f-lastName').value.trim().toUpperCase(),
+        firstName: document.getElementById('f-firstName').value.trim().toUpperCase(),
+        middleName: document.getElementById('f-middleName').value.trim().toUpperCase(),
+        nameExt: document.getElementById('f-nameExt').value.trim().toUpperCase(),
+        birthdate: document.getElementById('f-birthdate').value,
+        sex: document.getElementById('f-sex').value,
+        currentGrade: Number(document.getElementById('f-currentGrade').value),
+        currentSchoolYear: document.getElementById('f-currentSchoolYear').value.trim(),
+        section: document.getElementById('f-section').value.trim(),
+        status: document.getElementById('f-status').value,
+        eligibility: {
+          credential: document.getElementById('f-credential').value,
+          elemGenAve: document.getElementById('f-elemGenAve').value,
+          citation: document.getElementById('f-citation').value,
+          elemSchool: document.getElementById('f-elemSchool').value,
+          elemSchoolId: document.getElementById('f-elemSchoolId').value,
+          elemAddress: document.getElementById('f-elemAddress').value
+        },
+        records: [
+          {
+            gradeLevel: Number(document.getElementById('f-currentGrade').value),
+            schoolYear: document.getElementById('f-currentSchoolYear').value.trim(),
+            school: document.getElementById('f-rec-school').value.trim(),
+            schoolId: document.getElementById('f-rec-schoolId').value.trim(),
+            section: document.getElementById('f-section').value.trim(),
+            adviser: document.getElementById('f-rec-adviser').value.trim().toUpperCase(),
+            genAve,
+            subjects
+          }
+        ],
+        certification: {
+          principal: document.getElementById('f-principal').value.trim().toUpperCase(),
+          dateIssued: document.getElementById('f-dateIssued').value,
+          remarks: document.getElementById('f-certRemarks').value.trim()
+        }
+      };
+
+      const idx = learners.findIndex(x => x.id === id);
+      if (idx >= 0) learners[idx] = learnerObj;
+      else learners.unshift(learnerObj);
+
+      closeLearnerModal();
+      refreshUI();
+      await pushUpsertToGoogleSheets(learnerObj);
+    }
+
+    /* EXCEL (.XLSX) IMPORT & SAMPLE DOWNLOAD */
+    function openUploadModal() {
+      document.getElementById('upload-preview').classList.add('hidden');
+      document.getElementById('confirm-import-btn').classList.add('hidden');
+      document.getElementById('sf10-file-input').value = '';
+      const m = document.getElementById('upload-modal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
+
+    function closeUploadModal() {
+      const m = document.getElementById('upload-modal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    function handleSF10FileUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+        let extracted = {
+          id: 'SF10-' + Date.now(),
+          lrn: '',
+          lastName: 'IMPORTED',
+          firstName: 'LEARNER',
+          middleName: '',
+          nameExt: '',
+          birthdate: '',
+          sex: 'M',
+          currentGrade: 7,
+          currentSchoolYear: '2025-2026',
+          section: 'Section A',
+          status: 'Promoted',
+          eligibility: {},
+          records: [{ gradeLevel: 7, schoolYear: '2025-2026', school: '', schoolId: '', section: '', adviser: '', genAve: '', subjects: [] }],
+          certification: {}
+        };
+
+        rows.forEach(r => {
+          const line = r.map(c => String(c).trim());
+          line.forEach((cell, cIdx) => {
+            const upper = cell.toUpperCase();
+            if (upper.includes('LEARNER REFERENCE NUMBER') || upper === 'LRN:' || upper === 'LRN') {
+              const candidate = line.slice(cIdx + 1).find(v => /^\d{12}$/.test(v.replace(/\D/g, '')));
+              if (candidate) extracted.lrn = candidate.replace(/\D/g, '');
+            }
+            if (upper.includes('LAST NAME')) extracted.lastName = line[cIdx + 1] || extracted.lastName;
+            if (upper.includes('FIRST NAME')) extracted.firstName = line[cIdx + 1] || extracted.firstName;
+            if (upper.includes('MIDDLE NAME')) extracted.middleName = line[cIdx + 1] || extracted.middleName;
+            if (upper.includes('SEX')) {
+              const s = (line[cIdx + 1] || '').toUpperCase();
+              if (s.startsWith('F')) extracted.sex = 'F';
+              else if (s.startsWith('M')) extracted.sex = 'M';
+            }
+            if (upper.includes('SCHOOL YEAR')) extracted.currentSchoolYear = line[cIdx + 1] || extracted.currentSchoolYear;
+
+            CORE_SUBJECTS.forEach(subj => {
+              const key = subj.split(' ')[0].toUpperCase();
+              if (upper.startsWith(key)) {
+                const nums = line.slice(cIdx + 1).map(Number).filter(n => n >= 60 && n <= 100);
+                if (nums.length >= 4) {
+                  const final = nums[4] || Math.round((nums[0] + nums[1] + nums[2] + nums[3]) / 4);
+                  extracted.records[0].subjects.push({
+                    name: subj, q1: nums[0], q2: nums[1], q3: nums[2], q4: nums[3], final, remarks: final >= 75 ? 'Passed' : 'Failed'
+                  });
+                }
+              }
+            });
+          });
+        });
+
+        const finals = extracted.records[0].subjects.map(s => s.final);
+        if (finals.length) {
+          extracted.records[0].genAve = Math.round(finals.reduce((a, b) => a + b, 0) / finals.length);
+        }
+        if (!extracted.lrn) extracted.lrn = String(Math.floor(100000000000 + Math.random() * 900000000000));
+
+        pendingImportedLearner = extracted;
+        const preview = document.getElementById('upload-preview');
+        preview.classList.remove('hidden');
+        preview.innerHTML = `
+          <div class="font-bold text-blue-950">Parsed SF10 Preview:</div>
+          <div><strong>LRN:</strong> ${extracted.lrn}</div>
+          <div><strong>Name:</strong> ${extracted.lastName}, ${extracted.firstName} ${extracted.middleName}</div>
+          <div><strong>Subjects Extracted:</strong> ${extracted.records[0].subjects.length} learning areas (Gen. Ave: ${extracted.records[0].genAve || 'N/A'})</div>
+        `;
+        document.getElementById('confirm-import-btn').classList.remove('hidden');
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    async function confirmImportParsedLearner() {
+      if (!pendingImportedLearner) return;
+      learners.unshift(pendingImportedLearner);
+      refreshUI();
+      closeUploadModal();
+      await pushUpsertToGoogleSheets(pendingImportedLearner);
+      pendingImportedLearner = null;
+    }
+
+    function downloadSampleSF10() {
+      const wsData = [
+        ['SF10-JHS', 'LEARNER PERMANENT ACADEMIC RECORD (JUNIOR HIGH SCHOOL)'],
+        ['LAST NAME:', 'SANTOS', 'FIRST NAME:', 'ANDREA', 'MIDDLE NAME:', 'LOPEZ'],
+        ['LRN:', '136542098877', 'SEX:', 'F', 'SCHOOL YEAR:', '2025-2026'],
+        [],
+        ['LEARNING AREAS', 'Q1', 'Q2', 'Q3', 'Q4', 'FINAL', 'REMARKS'],
+        ['Filipino', 92, 93, 94, 94, 93, 'Passed'],
+        ['English', 94, 95, 95, 96, 95, 'Passed'],
+        ['Mathematics', 90, 91, 92, 93, 92, 'Passed'],
+        ['Science', 91, 92, 93, 94, 93, 'Passed'],
+        ['Araling Panlipunan (AP)', 93, 93, 94, 95, 94, 'Passed'],
+        ['Edukasyon sa Pagpapakatao (EsP)', 95, 95, 96, 96, 96, 'Passed'],
+        ['Technology and Livelihood Education (TLE)', 91, 92, 92, 93, 92, 'Passed'],
+        ['MAPEH (Music, Arts, PE, Health)', 92, 93, 93, 94, 93, 'Passed']
+      ];
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet(wsData);
+      XLSX.utils.book_append_sheet(wb, ws, 'Front');
+      XLSX.writeFile(wb, 'Sample-Junior-High-School-Form-10.xlsx');
+    }
+
+    /* SETTINGS MODAL */
+    function openSettingsModal() {
+      document.getElementById('gas-url-input').value = GAS_URL;
+      const m = document.getElementById('settings-modal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
+    function closeSettingsModal() {
+      const m = document.getElementById('settings-modal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+    function saveGasUrl() {
+      GAS_URL = document.getElementById('gas-url-input').value.trim();
+      localStorage.setItem('sf10_gas_url', GAS_URL);
+      updateConnectionBadge();
+      closeSettingsModal();
+      if (GAS_URL) syncFromGoogleSheets();
+    }
+
+    /* PRINTABLE OFFICIAL SF10 VIEWER */
+    function openPrintModal(id) {
+      const l = learners.find(x => x.id === id);
+      if (!l) return;
+      const rec = (l.records && l.records[0]) || { subjects: [] };
+      const rowsHtml = (rec.subjects || []).map(s => `
+        <tr>
+          <td>${s.name}</td>
+          <td class="text-center">${s.q1 || ''}</td>
+          <td class="text-center">${s.q2 || ''}</td>
+          <td class="text-center">${s.q3 || ''}</td>
+          <td class="text-center">${s.q4 || ''}</td>
+          <td class="text-center font-bold">${s.final || ''}</td>
+          <td class="text-center">${s.remarks || ''}</td>
+        </tr>
+      `).join('');
+
+      document.getElementById('print-area').innerHTML = `
+        <div class="text-center border-b-2 border-slate-800 pb-2">
+          <div class="text-[10px] uppercase">Republic of the Philippines • Department of Education</div>
+          <div class="text-sm font-bold uppercase">Learner's Permanent Academic Record for Junior High School (SF10-JHS)</div>
+          <div class="text-[10px] italic">(Formerly Form 137)</div>
+        </div>
+
+        <div class="bg-slate-200 font-bold px-2 py-1 uppercase text-[11px]">Learner's Information</div>
+        <div class="grid grid-cols-3 gap-2 border border-slate-400 p-2">
+          <div><strong>LAST NAME:</strong> ${l.lastName}</div>
+          <div><strong>FIRST NAME:</strong> ${l.firstName}</div>
+          <div><strong>MIDDLE NAME:</strong> ${l.middleName || 'N/A'}</div>
+          <div><strong>LRN:</strong> <span class="font-mono">${l.lrn}</span></div>
+          <div><strong>BIRTHDATE:</strong> ${l.birthdate || '—'}</div>
+          <div><strong>SEX:</strong> ${l.sex}</div>
+        </div>
+
+        <div class="bg-slate-200 font-bold px-2 py-1 uppercase text-[11px]">Eligibility for JHS Enrollment</div>
+        <div class="grid grid-cols-2 gap-2 border border-slate-400 p-2">
+          <div><strong>Credential:</strong> ${l.eligibility?.credential || 'Elementary School Completer'}</div>
+          <div><strong>General Average:</strong> ${l.eligibility?.elemGenAve || '—'}</div>
+          <div><strong>Elementary School:</strong> ${l.eligibility?.elemSchool || '—'} (ID: ${l.eligibility?.elemSchoolId || '—'})</div>
+          <div><strong>Address:</strong> ${l.eligibility?.elemAddress || '—'}</div>
+        </div>
+
+        <div class="bg-slate-200 font-bold px-2 py-1 uppercase text-[11px]">Scholastic Record — Grade ${rec.gradeLevel || l.currentGrade} (SY ${rec.schoolYear || l.currentSchoolYear})</div>
+        <div class="grid grid-cols-3 gap-2 border border-slate-400 p-2">
+          <div><strong>School:</strong> ${rec.school || '—'}</div>
+          <div><strong>School ID:</strong> ${rec.schoolId || '—'}</div>
+          <div><strong>Section / Adviser:</strong> ${rec.section || l.section} / ${rec.adviser || '—'}</div>
+        </div>
+
+        <table class="w-full border-collapse sf10-table">
+          <thead class="bg-slate-100">
+            <tr>
+              <th class="text-left">LEARNING AREAS</th>
+              <th class="w-12">Q1</th>
+              <th class="w-12">Q2</th>
+              <th class="w-12">Q3</th>
+              <th class="w-12">Q4</th>
+              <th class="w-16">FINAL</th>
+              <th class="w-24">REMARKS</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+          <tfoot>
+            <tr class="font-bold bg-slate-50">
+              <td colspan="5" class="text-right">General Average</td>
+              <td class="text-center">${rec.genAve || '—'}</td>
+              <td class="text-center">${l.status}</td>
+            </tr>
+          </tfoot>
+        </table>
+
+        <div class="border border-slate-400 p-3 mt-4 space-y-4">
+          <div class="font-bold uppercase text-[11px]">Certification</div>
+          <p>${l.certification?.remarks || 'I CERTIFY that this is a true record of the learner above.'}</p>
+          <div class="grid grid-cols-2 pt-6 text-center">
+            <div>
+              <div class="font-bold underline">${l.certification?.dateIssued || new Date().toISOString().slice(0, 10)}</div>
+              <div class="text-[10px]">Date Issued</div>
+            </div>
+            <div>
+              <div class="font-bold underline">${l.certification?.principal || 'SCHOOL PRINCIPAL'}</div>
+              <div class="text-[10px]">Signature of Principal / School Head over Printed Name</div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const m = document.getElementById('print-modal');
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
+
+    function closePrintModal() {
+      const m = document.getElementById('print-modal');
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+  </script>
+</body>
+</html>
